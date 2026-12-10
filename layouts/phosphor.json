@@ -1,0 +1,123 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Phosphor",
+  "titlebar": "none",
+  "traffic_lights": [14, 9],
+  "preview": "mods/phosphor/preview.png",
+  "background": { "image": "mods/phosphor/bg.png", "fit": "cover" },
+  "theme": "graphite",
+  "colors": {
+    "background": "#080502",
+    "canvas": "#070502",
+    "chrome": "#0c0803e8",
+    "surface": "#0f0a04f2",
+    "popover": "#120c05",
+    "raised": "#1a1106",
+    "hover": "#231708",
+    "selected": "#33210a",
+    "border": "#4a3208",
+    "input": "#6b4a0a",
+    "foreground": "#ffb000",
+    "muted": "#c98a1a",
+    "dim": "#8a5c10",
+    "accent": "#ffd166",
+    "accent_foreground": "#0a0602",
+    "solid": "#ffb000",
+    "solid_foreground": "#0a0602",
+    "selection": "#4a3208",
+    "cursor": "#ffd166",
+    "working": "#ffd166",
+    "blocked": "#ff5f3d",
+    "done": "#9dff7a",
+    "idle": "#8a5c10",
+    "unknown": "#8a5c10",
+    "ansi0": "#1a1106",
+    "ansi1": "#ff6b4a",
+    "ansi2": "#9dff7a",
+    "ansi3": "#ffd166",
+    "ansi4": "#7bd4ff",
+    "ansi5": "#d9a0ff",
+    "ansi6": "#7bffd4",
+    "ansi7": "#ffb000",
+    "ansi8": "#8a5c10",
+    "ansi9": "#ff8f6b",
+    "ansi10": "#b6ffa0",
+    "ansi11": "#ffe08a",
+    "ansi12": "#a0e4ff",
+    "ansi13": "#e8c0ff",
+    "ansi14": "#a0ffe4",
+    "ansi15": "#ffe27a"
+  },
+  "font": "JetBrains Mono",
+  "font_size": 16,
+  "ui_font": "JetBrains Mono",
+  "terminal_padding": [10, 12],
+  "terminal_opacity": 0.97,
+  "children": [
+    {
+      "id": "bar",
+      "type": "block",
+      "size": { "px": 30 },
+      "content": { "mod": "phosphor", "props": { "role": "bar" } },
+      "window_drag": true
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "divider": { "width": 1, "color": "#4a3208" },
+      "children": [
+        {
+          "id": "sidebar",
+          "type": "column",
+          "size": { "px": 248 },
+          "children": [
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "content": { "mod": "spaces" } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "content": { "mod": "agents" } },
+            {
+              "id": "side",
+              "type": "block",
+              "size": { "px": 26 },
+              "content": { "mod": "phosphor", "props": { "role": "side" } }
+            }
+          ]
+        },
+        {
+          "id": "work",
+          "type": "column",
+          "padding": 6,
+          "children": [
+            { "id": "tabs", "type": "block", "size": { "px": 34 }, "content": { "mod": "tabs" } },
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 0,
+                  "radius": 0,
+                  "background": "#080502",
+                  "border": { "width": 1, "color": "#4a3208" },
+                  "focus": { "width": 1, "color": "#ffb000" },
+                  "header": {
+                    "content": { "mod": "pane" },
+                    "height": 26,
+                    "position": "top",
+                    "reveal": "always"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "foot",
+      "type": "block",
+      "size": { "px": 26 },
+      "content": { "mod": "phosphor", "props": { "role": "foot" } },
+      "window_drag": true
+    }
+  ]
+}
