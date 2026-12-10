@@ -9,9 +9,13 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, home, keys, props, run, spaces, terminals, theme, window } from "herdr";
+import { agents, appHome, exec, home, keys, props, run, spaces, terminals, theme, window } from "herdr";
 
 const MAC = () => window()?.platform === "macos";
+
+// CPU / RAM come from stats.sh beside this file, so the probe is testable
+// on its own and this module stays about rendering.
+const STATS_SH = () => `${appHome()}/mods/phosphor/stats.sh`;
 
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -58,14 +62,42 @@ export default class Phosphor extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "bar";
     this.now = new Date();
-    const tick = (cx) => {
-      this.now = new Date();
+    this.cpu = 0;
+    this.ram = 0;
+    this.cpuHist = new Array(16).fill(0);
+    this.ramHist = new Array(16).fill(0);
+    this.busy = false;
+    // Redraw only when the shown minute changes; 5s is plenty to catch it.
+    cx.timer.every(5000, (cx) => {
+      const d = new Date();
+      if (clock(d) !== clock(this.now)) {
+        this.now = d;
+        cx.notify();
+      }
+    });
+    // Sample the machine now, then every 8s (16 cells ≈ 2 minutes of history).
+    this.sample(cx);
+    cx.timer.every(8000, (cx) => this.sample(cx));
+  }
+
+  sample(cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("sh", [STATS_SH()], { timeout: 5000 });
+        const [cpu, ram] = r.stdout.trim().split(/\s+/).map(Number);
+        if (Number.isFinite(cpu)) {
+          this.cpu = cpu;
+          this.cpuHist = [...this.cpuHist.slice(1), cpu];
+        }
+        if (Number.isFinite(ram)) {
+          this.ram = ram;
+          this.ramHist = [...this.ramHist.slice(1), ram];
+        }
+      } catch {}
+      this.busy = false;
       cx.notify();
-    };
-    // Land the first tick on the minute, then keep time with no drift.
-    cx.timer.after(60000 - (Date.now() % 60000) + 50, (cx) => {
-      tick(cx);
-      cx.timer.every(60000, tick);
     });
   }
 
@@ -88,6 +120,30 @@ export default class Phosphor extends View {
     const working = list.filter((a) => a.status === "working").length;
     const blocked = list.filter((a) => a.status === "blocked").length;
     const sev = (color) => div().flex_none().size(7).bg(color);
+    const spark = (hist, color) =>
+      h_flex()
+        .flex_none()
+        .items_end()
+        .gap(2)
+        .h(16)
+        .children(
+          hist.map((v) =>
+            div()
+              .w(3)
+              .h(Math.max(2, Math.round((v / 100) * 16)))
+              .bg(v >= 85 ? t.blocked : color),
+          ),
+        );
+    const gauge = (label, value, hist, color, hint) =>
+      h_flex()
+        .flex_none()
+        .gap(7)
+        .items_center()
+        .tooltip(hint)
+        .text_size(13)
+        .child(div().text_size(11).text_color(t.dim).child(label))
+        .child(spark(hist, color))
+        .child(div().w(32).text_color(value >= 85 ? t.blocked : color).child(`${value}%`));
 
     const crumb = (label, value, color) =>
       h_flex().flex_none().gap(6).items_center().child(div().text_color(t.dim).child(label)).child(div().text_color(color ?? t.foreground).child(value));
@@ -135,6 +191,9 @@ export default class Phosphor extends View {
             .child(div().text_color(t.blocked).child(`${blocked} NEED`)),
         ),
       )
+      .child(div().flex_none().w(1).h(14).bg(t.border))
+      .child(gauge("CPU", Math.round(this.cpu), this.cpuHist, t.accent, "CPU busy (user + system), last 2 minutes"))
+      .child(gauge("RAM", Math.round(this.ram), this.ramHist, t.muted, "Memory in use"))
       .child(div().flex_none().w(1).h(14).bg(t.border))
       .child(div().flex_none().text_color(t.dim).child(dateStamp(this.now)))
       .child(div().flex_none().text_size(17).text_color(t.accent).child(clock(this.now)));
