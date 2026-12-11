@@ -3,9 +3,15 @@
   "type": "column",
   "title": "Phosphor",
   "titlebar": "none",
-  "traffic_lights": [14, 9],
+  "traffic_lights": [
+    14,
+    9
+  ],
   "preview": "mods/phosphor/preview.png",
-  "background": { "image": "mods/phosphor/bg.png", "fit": "cover" },
+  "background": {
+    "image": "mods/phosphor/bg.png",
+    "fit": "cover"
+  },
   "theme": "graphite",
   "colors": {
     "background": "#080502",
@@ -52,33 +58,73 @@
   "font": "JetBrains Mono",
   "font_size": 16,
   "ui_font": "JetBrains Mono",
-  "terminal_padding": [10, 12],
+  "terminal_padding": [
+    10,
+    12
+  ],
   "terminal_opacity": 0.97,
   "children": [
     {
       "id": "bar",
       "type": "block",
-      "size": { "px": 30 },
-      "content": { "mod": "phosphor", "props": { "role": "bar" } },
+      "size": {
+        "px": 30
+      },
+      "content": {
+        "mod": "phosphor",
+        "props": {
+          "role": "bar"
+        }
+      },
       "window_drag": true
     },
     {
       "id": "body",
       "type": "row",
-      "divider": { "width": 1, "color": "#4a3208" },
+      "divider": {
+        "width": 1,
+        "color": "#4a3208"
+      },
       "children": [
         {
           "id": "sidebar",
           "type": "column",
-          "size": { "px": 248 },
+          "size": {
+            "px": 248
+          },
           "children": [
-            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "content": { "mod": "spaces" } },
-            { "id": "agents", "type": "block", "size": { "weight": 1 }, "content": { "mod": "agents" } },
+            {
+              "id": "spaces",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "content": {
+                "mod": "spaces"
+              }
+            },
+            {
+              "id": "agents",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "content": {
+                "mod": "agents"
+              }
+            },
             {
               "id": "side",
               "type": "block",
-              "size": { "px": 26 },
-              "content": { "mod": "phosphor", "props": { "role": "side" } }
+              "size": {
+                "px": 26
+              },
+              "content": {
+                "mod": "phosphor",
+                "props": {
+                  "role": "side"
+                }
+              }
             }
           ]
         },
@@ -87,26 +133,97 @@
           "type": "column",
           "padding": 6,
           "children": [
-            { "id": "tabs", "type": "block", "size": { "px": 34 }, "content": { "mod": "tabs" } },
             {
-              "id": "main",
+              "id": "tabs",
               "type": "block",
+              "size": {
+                "px": 34
+              },
               "content": {
-                "tab": "active",
-                "pane": {
-                  "gap": 0,
-                  "radius": 0,
-                  "background": "#080502",
-                  "border": { "width": 1, "color": "#4a3208" },
-                  "focus": { "width": 1, "color": "#ffb000" },
-                  "header": {
-                    "content": { "mod": "pane" },
-                    "height": 26,
-                    "position": "top",
-                    "reveal": "always"
-                  }
-                }
+                "mod": "tabs"
               }
+            },
+            {
+              "id": "work-body",
+              "type": "row",
+              "divider": {
+                "width": 1,
+                "color": "#4a3208"
+              },
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 0,
+                      "radius": 0,
+                      "background": "#080502",
+                      "border": {
+                        "width": 1,
+                        "color": "#4a3208"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "#ffb000"
+                      },
+                      "header": {
+                        "content": {
+                          "mod": "pane"
+                        },
+                        "height": 26,
+                        "position": "top",
+                        "reveal": "always"
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "panel",
+                  "type": "column",
+                  "hidden": true,
+                  "size": {
+                    "px": 368
+                  },
+                  "min": 260,
+                  "max": 720,
+                  "padding": [
+                    1,
+                    0
+                  ],
+                  "background": "surface",
+                  "children": [
+                    {
+                      "id": "panel-body",
+                      "type": "stack",
+                      "active": "files",
+                      "children": [
+                        {
+                          "id": "files",
+                          "type": "block",
+                          "content": {
+                            "mod": "files",
+                            "props": {
+                              "bare": true
+                            }
+                          }
+                        },
+                        {
+                          "id": "changes",
+                          "type": "block",
+                          "content": {
+                            "mod": "changes",
+                            "props": {
+                              "bare": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }
@@ -115,8 +232,15 @@
     {
       "id": "foot",
       "type": "block",
-      "size": { "px": 26 },
-      "content": { "mod": "phosphor", "props": { "role": "foot" } },
+      "size": {
+        "px": 26
+      },
+      "content": {
+        "mod": "phosphor",
+        "props": {
+          "role": "foot"
+        }
+      },
       "window_drag": true
     }
   ]
