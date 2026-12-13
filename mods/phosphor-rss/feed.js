@@ -2,11 +2,27 @@
 // against a real feed from a plain Node script (no app needed).
 
 export const DEFAULTS = [
+  "reddit:technology",
   "https://news.ycombinator.com/rss",
   "https://feeds.arstechnica.com/arstechnica/index",
   "https://www.theverge.com/rss/index.xml",
   "https://www.engadget.com/rss.xml",
 ];
+
+// Reddit's own RSS endpoint blocks a lot of networks. These feeds are written
+// as `reddit:<subreddit>` so the reader can try Reddit first and then the
+// Arctic Shift archive, which carries the same posts and does not need a key.
+export function redditSub(url) {
+  const m =
+    /^reddit:([a-z0-9_]+)$/i.exec(String(url)) ??
+    /^r\/([a-z0-9_]+)$/i.exec(String(url)) ??
+    /reddit\.com\/r\/([a-z0-9_]+)/i.exec(String(url));
+  return m?.[1]?.toLowerCase() ?? null;
+}
+
+export function redditApi(sub) {
+  return `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(sub)}&limit=25`;
+}
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 const CP = (n) => {
@@ -64,6 +80,11 @@ export function host(url) {
   return String(url).replace(/^https?:\/\//i, "").split("/")[0].replace(/^www\./, "");
 }
 
+export function feedLabel(url) {
+  const sub = redditSub(url);
+  return sub ? `r/${sub}` : host(url);
+}
+
 export function parse(xml, url) {
   const atom = /<feed\b/i.test(xml);
   const blocks = xml.match(atom ? /<entry\b[\s\S]*?<\/entry>/gi : /<item\b[\s\S]*?<\/item>/gi) ?? [];
@@ -80,6 +101,31 @@ export function parse(xml, url) {
         time: Date.parse(date) || 0,
         summary: summary.slice(0, 280),
         content: content || summary,
+        feed: url,
+        feedTitle,
+      };
+    })
+    .filter((i) => i.title)
+    .slice(0, 25);
+  return { title: feedTitle, items };
+}
+
+// Reddit posts from the archive API: newest first, with a self post's text as
+// the reading page. Link posts point at the story; OPEN reads it on the site.
+export function parseReddit(data, sub, url = `reddit:${sub}`) {
+  const feedTitle = `r/${sub}`;
+  const items = (Array.isArray(data?.data) ? data.data : [])
+    .filter((p) => p && !p.over_18)
+    .map((p) => {
+      const raw = String(p.url ?? "").trim();
+      const link = /^https?:\/\//i.test(raw) ? raw : raw ? `https://www.reddit.com${raw.startsWith("/") ? raw : `/${raw}`}` : `https://www.reddit.com/r/${sub}/`;
+      const self = body(p.selftext ?? "");
+      return {
+        title: text(p.title) || "(untitled)",
+        link,
+        time: Number(p.created_utc ?? 0) * 1000,
+        summary: self.slice(0, 280),
+        content: self,
         feed: url,
         feedTitle,
       };

@@ -1,19 +1,25 @@
-// Phosphor Wire: tech RSS in the right-hand panel, beside Files and Changes.
+// Phosphor Wire: tech RSS as a reel in the right-hand panel.
 //
 // Two roles, from the layout:
 //   button  the small [RSS] tab after the tab strip; opens the panel on this feed
-//   panel   the feed list and reading page in the panel stack
+//   panel   one article at a time, with ← / → arrows and a larger read mode
 //
-// Four tech feeds ship on first run: Hacker News, Ars Technica, The Verge and
-// Engadget. The list is kept in localStorage, so adding or removing a feed
-// sticks. Fetching and parsing happen in the mod; no server in between.
+// Five tech feeds ship on first run: Hacker News, Ars Technica, The Verge,
+// Engadget and r/technology. The list is kept in localStorage, so adding or
+// removing a feed sticks. Fetching and parsing happen in the mod; no server in
+// between. Reddit goes through its own RSS when the network allows it and the
+// Arctic Shift archive when Reddit blocks feed readers.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { checking, layout, props, run, setShared, shared, theme, window } from "herdr";
-import { DEFAULTS, ago, host, parse } from "./feed.js";
+import { DEFAULTS, ago, feedLabel, host, parse, parseReddit, redditApi, redditSub } from "./feed.js";
 
 const STORE = "phosphor.rss.feeds";
+const SEEN = "phosphor.rss.defaults";
+const READ = "phosphor.rss.read";
+
+const wait = (cx, ms) => new Promise((done) => cx.timer.after(ms, done));
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -24,6 +30,15 @@ function find(node, id) {
   return null;
 }
 
+// A link, or the title when a feed gives none; the reel remembers this.
+function keyOf(item) {
+  return item?.link || item?.title || "";
+}
+
+function clockOf(d) {
+  return d ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
+}
+
 export default class Wire extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "panel";
@@ -31,12 +46,16 @@ export default class Wire extends View {
     this.items = [];
     this.titles = {};
     this.errors = {};
+    this.cache = {};
     this.loading = false;
     this.synced = null;
     this.filter = null;
-    this.reading = null;
+    this.current = null;
     this.adding = false;
-    this.input = InputState.new({ placeholder: "Feed URL (RSS or Atom)" });
+    this.read = localStorage.getItem(READ) === "1";
+    this.scroll = ScrollHandle.new();
+    this.handle = cx.focus_handle();
+    this.input = InputState.new({ placeholder: "Feed URL, or r/technology" });
     this.input.on("submit", (_e, cx) => this.addFeed(cx));
     // The tab mod remembers the panel per space only for the ids it is told
     // about; teach it "rss" so switching spaces brings this panel back too.
@@ -54,18 +73,119 @@ export default class Wire extends View {
   }
 
   loadFeeds() {
+    let list;
     try {
       const raw = localStorage.getItem(STORE);
-      if (raw === null) return [...DEFAULTS];
-      const list = JSON.parse(raw);
-      return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x) : [...DEFAULTS];
+      if (raw === null) list = [...DEFAULTS];
+      else {
+        const saved = JSON.parse(raw);
+        list = Array.isArray(saved) ? saved.filter((x) => typeof x === "string" && x) : [...DEFAULTS];
+      }
     } catch {
-      return [...DEFAULTS];
+      list = [...DEFAULTS];
     }
+    // Feeds that shipped after a saved list arrive once; removing one keeps it gone.
+    let seen = [];
+    try {
+      const raw = localStorage.getItem(SEEN);
+      seen = raw ? JSON.parse(raw) : [];
+    } catch {}
+    if (!Array.isArray(seen)) seen = [];
+    const fresh = DEFAULTS.filter((url) => !seen.includes(url) && !list.includes(url));
+    if (fresh.length) list = [...fresh, ...list];
+    if (!checking() && (fresh.length || localStorage.getItem(SEEN) === null)) {
+      localStorage.setItem(STORE, JSON.stringify(list));
+      localStorage.setItem(SEEN, JSON.stringify(DEFAULTS));
+    }
+    return list;
   }
 
   saveFeeds() {
     localStorage.setItem(STORE, JSON.stringify(this.feeds));
+  }
+
+  // The feed filter, newest first.
+  shown() {
+    return this.filter ? this.items.filter((i) => i.feed === this.filter) : this.items;
+  }
+
+  // Where the current article sits in that list (-1 when it went away).
+  at() {
+    const list = this.shown();
+    const i = list.findIndex((x) => keyOf(x) === this.current);
+    return i >= 0 ? i : 0;
+  }
+
+  step(by, cx) {
+    const list = this.shown();
+    if (!list.length) return;
+    const next = (this.at() + by + list.length) % list.length;
+    this.current = keyOf(list[next]);
+    this.scroll.scroll_to_item(0);
+    cx.notify();
+  }
+
+  focus(cx) {
+    this.handle.focus();
+    cx.notify();
+  }
+
+  toggleRead(cx) {
+    this.read = !this.read;
+    localStorage.setItem(READ, this.read ? "1" : "0");
+    cx.notify();
+  }
+
+  jump(feed, cx) {
+    this.filter = feed;
+    this.current = keyOf(this.shown()[0]);
+    this.scroll.scroll_to_item(0);
+    cx.notify();
+  }
+
+  // One feed. Reddit tries its own RSS first, then the Arctic Shift archive:
+  // Reddit often answers feed readers with a block page while the posts are public.
+  async loadFeed(url, pause) {
+    const sub = redditSub(url);
+    if (!sub) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return parse(await r.text(), url);
+    }
+    const key = `reddit:${sub}`;
+    let last = null;
+    try {
+      const r = await fetch(`https://www.reddit.com/r/${sub}/.rss`, {
+        headers: {
+          "User-Agent": "herdr-phosphor/1.0 (RSS reader)",
+          Accept: "application/atom+xml, application/rss+xml;q=0.9, */*;q=0.8",
+        },
+      });
+      if (r.ok) {
+        const feed = parse(await r.text(), key);
+        if (feed.items.length) {
+          feed.title = `r/${sub}`;
+          for (const item of feed.items) item.feedTitle = feed.title;
+          return feed;
+        }
+      }
+      last = new Error(`HTTP ${r.status}`);
+    } catch (e) {
+      last = e;
+    }
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        const r = await fetch(redditApi(sub), { headers: { Accept: "application/json" } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const feed = parseReddit(await r.json(), sub, key);
+        if (feed.items.length) return feed;
+        throw new Error("No posts");
+      } catch (e) {
+        last = e;
+        await pause(800 + i * 700);
+      }
+    }
+    throw last ?? new Error("Reddit feed unavailable");
   }
 
   refresh(cx) {
@@ -83,11 +203,19 @@ export default class Wire extends View {
       const results = await Promise.all(
         this.feeds.map(async (url) => {
           try {
-            const r = await fetch(url);
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return { url, ...parse(await r.text(), url) };
+            const feed = await this.loadFeed(url, (ms) => wait(cx, ms));
+            this.cache[url] = { title: feed.title, items: feed.items };
+            return { url, ...feed };
           } catch (e) {
-            return { url, title: host(url), items: [], error: String(e?.message ?? e) };
+            // A feed that fails once should not empty the panel: keep the last
+            // good copy and let the error mark in the header say it is stale.
+            const old = this.cache[url];
+            return {
+              url,
+              title: old?.title ?? feedLabel(url),
+              items: old?.items ?? [],
+              error: String(e?.message ?? e),
+            };
           }
         }),
       );
@@ -103,6 +231,9 @@ export default class Wire extends View {
       this.items = items;
       this.errors = errors;
       this.titles = titles;
+      // Keep the article on screen if the feed still carries it.
+      const list = this.filter ? items.filter((i) => i.feed === this.filter) : items;
+      if (!list.some((i) => keyOf(i) === this.current)) this.current = keyOf(list[0]);
       this.synced = new Date();
       this.loading = false;
       cx.notify();
@@ -110,13 +241,21 @@ export default class Wire extends View {
   }
 
   addFeed(cx) {
-    let url = (this.input.value() ?? "").trim();
-    if (!url) return;
-    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-    try {
-      new URL(url);
-    } catch {
-      return;
+    const raw = (this.input.value() ?? "").trim();
+    if (!raw) return;
+    let url = raw;
+    const sub =
+      /^reddit:([a-z0-9_]+)$/i.exec(raw)?.[1] ??
+      /^r\/([a-z0-9_]+)$/i.exec(raw)?.[1] ??
+      /reddit\.com\/r\/([a-z0-9_]+)/i.exec(raw)?.[1];
+    if (sub) url = `reddit:${sub.toLowerCase()}`;
+    else {
+      if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+      try {
+        new URL(url);
+      } catch {
+        return;
+      }
     }
     if (!this.feeds.includes(url)) {
       this.feeds = [...this.feeds, url];
@@ -125,6 +264,7 @@ export default class Wire extends View {
     this.input.set_value("");
     this.adding = false;
     this.filter = null;
+    this.current = null;
     this.refresh(cx);
   }
 
@@ -133,6 +273,7 @@ export default class Wire extends View {
     this.saveFeeds();
     if (this.filter === url) this.filter = null;
     delete this.errors[url];
+    if (!this.items.some((i) => i.feed === url && keyOf(i) === this.current)) this.current = null;
     this.refresh(cx);
   }
 
@@ -173,7 +314,7 @@ export default class Wire extends View {
   }
 
   label(url) {
-    return this.titles[url] || host(url);
+    return this.titles[url] || feedLabel(url);
   }
 
   chip(t, label, action, active, extra = null) {
@@ -191,12 +332,15 @@ export default class Wire extends View {
       .text_color(active ? t.foreground : t.muted)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(action)
+      .on_click((_e, cx) => {
+        this.focus(cx);
+        action(cx);
+      })
       .child(div().truncate().child(label))
       .when(Boolean(extra), (el) => el.child(extra));
   }
 
-  small(t, label, action) {
+  small(t, label, action, on = false) {
     return div()
       .id(`ph-rss-${label}`)
       .flex_none()
@@ -205,17 +349,58 @@ export default class Wire extends View {
       .flex()
       .items_center()
       .border(1)
-      .border_color(t.border)
+      .border_color(on ? t.accent : t.border)
       .text_size(9.5)
-      .text_color(t.muted)
+      .text_color(on ? t.accent : t.muted)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(action)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        action(cx);
+      })
       .child(label);
   }
 
+  // A reel arrow: big enough to hit, labelled with the word as well as the rune.
+  arrow(t, label, rune, action, hint) {
+    return h_flex()
+      .id(`ph-rss-${label}`)
+      .flex_none()
+      .h(26)
+      .px(8)
+      .gap(6)
+      .items_center()
+      .border(1)
+      .border_color(t.border)
+      .text_size(10.5)
+      .text_color(t.muted)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(hint)
+      .on_click((_e, cx) => {
+        this.focus(cx);
+        action(cx);
+      })
+      .child(div().text_size(12).text_color(t.accent).child(rune))
+      .child(label);
+  }
+
+  // The words a feed gives us, with tag fragments and "Comments" left out.
+  prose(item) {
+    const pick = item.content && item.content.length > 60 ? item.content : item.summary;
+    return String(pick ?? "")
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p && !/^(comments?|read the full story.*)$/i.test(p));
+  }
+
   panel(t, cx) {
-    const shown = this.filter ? this.items.filter((i) => i.feed === this.filter) : this.items;
+    const list = this.shown();
+    const at = this.at();
+    const item = list[at] ?? null;
+    const read = this.read;
+    const pad = read ? 14 : 10;
+    const broken = Object.keys(this.errors).length;
 
     const header = h_flex()
       .flex_none()
@@ -228,64 +413,67 @@ export default class Wire extends View {
       .child(div().text_size(10).text_color(t.dim).child("WIRE"))
       .child(div().text_size(10).text_color(t.accent).frames(["●", " "], 1200))
       .child(div().flex_1())
+      .when(broken > 0, (el) =>
+        el.child(
+          div()
+            .flex_none()
+            .text_size(9.5)
+            .text_color(t.blocked)
+            .tooltip(Object.entries(this.errors).map(([u, e]) => `${feedLabel(u)}: ${e}`).join("\n"))
+            .child(`${broken}!`),
+        ),
+      )
       .when(this.loading, (el) => el.child(div().text_size(9.5).text_color(t.working).frames(["SYNC   ", "SYNC.  ", "SYNC.. ", "SYNC..."], 400)))
       .when(!this.loading && Boolean(this.synced), (el) => el.child(div().text_size(9.5).text_color(t.dim).child(clockOf(this.synced))))
-      .child(this.small(t, "SYNC", () => this.refresh(cx)))
+      .child(this.small(t, "Aa", (cx) => this.toggleRead(cx), read))
+      .child(this.small(t, "SYNC", (cx) => this.refresh(cx)))
       .child(
-        this.small(t, "+", () => {
+        this.small(t, "+", (cx) => {
           this.adding = !this.adding;
-          if (this.adding) {
-            this.input.focus();
-            cx.notify();
-          } else cx.notify();
+          if (this.adding) this.input.focus();
+          cx.notify();
         }),
       );
 
-    const chips = h_flex()
-      .id("ph-rss-chips")
-      .flex_none()
-      .h(29)
-      .px(8)
-      .gap(5)
-      .items_center()
-      .overflow_x_scrollbar()
-      .border_b(1)
-      .border_color(t.border)
-      .child(this.chip(t, `ALL ${this.items.length}`, () => {
-        this.filter = null;
-        this.reading = null;
-        cx.notify();
-      }, !this.filter))
-      .children(
-        this.feeds.map((url) =>
-          this.chip(
-            t,
-            this.label(url),
-            () => {
-              this.filter = url;
-              this.reading = null;
-              cx.notify();
-            },
-            this.filter === url,
-            div()
-              .id(`ph-rss-x-${url}`)
-              .text_size(10)
-              .text_color(this.errors[url] ? t.blocked : t.dim)
-              .cursor_pointer()
-              .tooltip(this.errors[url] ? `Failed: ${this.errors[url]}` : "Remove feed")
-              .on_click((_e, cx) => {
-                cx.stop_propagation();
-                this.removeFeed(url, cx);
-              })
-              .child("×"),
-          ),
-        ),
-      );
+    const chips = read
+      ? null
+      : h_flex()
+          .id("ph-rss-chips")
+          .flex_none()
+          .h(28)
+          .px(8)
+          .gap(5)
+          .items_center()
+          .overflow_x_scrollbar()
+          .border_b(1)
+          .border_color(t.border)
+          .child(this.chip(t, `ALL ${this.items.length}`, (cx) => this.jump(null, cx), !this.filter))
+          .children(
+            this.feeds.map((url) =>
+              this.chip(
+                t,
+                this.label(url),
+                (cx) => this.jump(url, cx),
+                this.filter === url,
+                div()
+                  .id(`ph-rss-x-${url}`)
+                  .text_size(10)
+                  .text_color(this.errors[url] ? t.blocked : t.dim)
+                  .cursor_pointer()
+                  .tooltip(this.errors[url] ? `Failed: ${this.errors[url]}` : "Remove feed")
+                  .on_click((_e, cx) => {
+                    cx.stop_propagation();
+                    this.removeFeed(url, cx);
+                  })
+                  .child("×"),
+              ),
+            ),
+          );
 
     const addRow = this.adding
       ? h_flex()
           .flex_none()
-          .h(32)
+          .h(34)
           .px(8)
           .gap(6)
           .items_center()
@@ -295,7 +483,7 @@ export default class Wire extends View {
           .child(
             h_flex()
               .flex_1()
-              .h(22)
+              .h(23)
               .px(6)
               .items_center()
               .border(1)
@@ -303,93 +491,26 @@ export default class Wire extends View {
               .bg(t.background)
               .child(Input.new(this.input).h_full().text_size(10.5).text_color(t.foreground)),
           )
-          .child(this.small(t, "ADD", () => this.addFeed(cx)))
+          .child(this.small(t, "ADD", (cx) => this.addFeed(cx)))
       : null;
 
-    const row = (item, i) =>
-      h_flex()
-        .id(`ph-rss-item-${i}`)
-        .flex_none()
-        .px(8)
-        .py(6)
-        .gap(8)
-        .items_start()
-        .border_b(1)
-        .border_color("#4a320866")
-        .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          this.reading = item;
-          cx.notify();
-        })
-        .child(
-          v_flex()
-            .flex_1()
-            .min_w(0)
-            .gap(1)
-            .child(
-              h_flex()
-                .gap(6)
-                .items_center()
-                .child(div().text_size(9).text_color(t.muted).truncate().child(item.feedTitle.toUpperCase()))
-                .child(div().flex_1())
-                .child(div().text_size(9).text_color(t.dim).child(ago(item.time))),
-            )
-            .child(div().text_size(12).text_color(t.foreground).child(item.title))
-            .when(Boolean(item.summary), (el) => el.child(div().text_size(10).text_color(t.dim).truncate().child(item.summary))),
-        );
-
-    const list = v_flex()
-      .id("ph-rss-list")
-      .flex_1()
-      .min_h(0)
-      .overflow_y_scrollbar()
-      .when(this.loading && shown.length === 0, (el) =>
-        el.child(
-          h_flex()
-            .w_full()
-            .p(14)
-            .gap(8)
-            .items_center()
-            .child(div().text_size(11).text_color(t.working).frames(["|", "/", "-", "\\"], 200))
-            .child(div().text_size(10).text_color(t.dim).child("TUNING THE WIRE...")),
-        ),
-      )
-      .when(!this.loading && shown.length === 0, (el) =>
-        el.child(
-          v_flex()
-            .w_full()
-            .p(16)
-            .gap(4)
-            .items_center()
-            .child(div().text_color(t.muted).child("NO SIGNAL"))
-            .child(div().text_size(10).text_color(t.dim).child("Add a feed with + above")),
-        ),
-      )
-      .children(shown.map(row));
-
-    const article = this.reading
+    // One article, filling the panel. The reading page is the reel.
+    const article = item
       ? v_flex()
-          .id("ph-rss-read")
-          .flex_1()
-          .min_h(0)
+          .id("ph-rss-article")
+          .w_full()
+          .px(pad)
+          .pt(read ? 16 : 11)
+          .pb(20)
+          .gap(read ? 11 : 8)
           .child(
             h_flex()
-              .flex_none()
-              .h(26)
-              .px(8)
-              .gap(8)
+              .gap(7)
               .items_center()
-              .border_b(1)
-              .border_color(t.border)
-              .child(
-                this.small(t, "BACK", () => {
-                  this.reading = null;
-                  cx.notify();
-                }),
-              )
+              .child(div().text_size(9.5).text_color(t.accent).truncate().child(item.feedTitle.toUpperCase()))
+              .child(div().text_size(9.5).text_color(t.dim).child(ago(item.time)))
               .child(div().flex_1())
-              .when(Boolean(this.reading.link), (el) =>
+              .when(Boolean(item.link), (el) =>
                 el.child(
                   div()
                     .id("ph-rss-open")
@@ -399,43 +520,114 @@ export default class Wire extends View {
                     .flex()
                     .items_center()
                     .border(1)
-                    .border_color(t.accent)
+                    .border_color(t.border)
                     .text_size(9.5)
-                    .text_color(t.accent)
+                    .text_color(t.muted)
                     .cursor_pointer()
-                    .hover((s) => s.bg(t.hover))
-                    .on_click((_e, cx) => cx.open_url(this.reading.link))
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .tooltip("Open the full story in your browser")
+                    .on_click((_e, cx) => cx.open_url(item.link))
                     .child("OPEN ↗"),
                 ),
               ),
           )
           .child(
-            v_flex()
-              .id("ph-rss-body")
-              .flex_1()
-              .min_h(0)
-              .overflow_y_scrollbar()
-              .px(10)
-              .py(9)
-              .gap(7)
-              .child(
-                h_flex()
-                  .gap(8)
-                  .items_center()
-                  .child(div().text_size(9).text_color(t.muted).child(this.reading.feedTitle.toUpperCase()))
-                  .child(div().text_size(9).text_color(t.dim).child(ago(this.reading.time))),
-              )
-              .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(this.reading.title))
-              .children(
-                (this.reading.content || this.reading.summary || "")
-                  .split(/\n{2,}/)
-                  .filter(Boolean)
-                  .slice(0, 40)
-                  .map((p) => div().text_size(11.5).text_color(t.muted).child(p)),
-              )
-              .when(!this.reading.content && !this.reading.summary, (el) => el.child(div().text_size(10).text_color(t.dim).italic().child("This feed carries no body; open it in the browser."))),
+            div()
+              .text_size(read ? 17.5 : 15)
+              .font_semibold()
+              .line_height(read ? "23px" : "20px")
+              .text_color(t.foreground)
+              .child(item.title),
+          )
+          .when(read, (el) => el.child(div().flex_none().h(1).w_full().bg("#5a3c0866")))
+          .children(
+            this.prose(item).map((p) =>
+              div()
+                .text_size(read ? 13.5 : 12.5)
+                .line_height(read ? "21px" : "19px")
+                .text_color(read ? t.foreground : t.muted)
+                .child(p),
+            ),
+          )
+          .when(this.prose(item).length === 0, (el) =>
+            el.child(
+              div()
+                .text_size(read ? 13 : 11.5)
+                .line_height(read ? "20px" : "18px")
+                .text_color(t.dim)
+                .italic()
+                .child(
+                  item.link
+                    ? "This feed carries a headline only. OPEN ↗ reads the story on the site."
+                    : "This feed carries a headline only.",
+                ),
+            ),
+          )
+          .when(Boolean(item.link), (el) =>
+            el.child(
+              h_flex()
+                .pt(4)
+                .child(
+                  div()
+                    .id("ph-rss-read-on")
+                    .flex_none()
+                    .h(24)
+                    .px(8)
+                    .flex()
+                    .items_center()
+                    .gap(6)
+                    .border(1)
+                    .border_color(t.border)
+                    .text_size(10)
+                    .text_color(t.muted)
+                    .cursor_pointer()
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .on_click((_e, cx) => cx.open_url(item.link))
+                    .child("READ ON")
+                    .child(div().text_size(9.5).text_color(t.dim).truncate().child(host(item.link).toUpperCase())),
+                ),
+            ),
           )
       : null;
+
+    const empty = this.loading
+      ? h_flex()
+          .w_full()
+          .p(16)
+          .gap(8)
+          .items_center()
+          .child(div().text_size(11).text_color(t.working).frames(["|", "/", "-", "\\"], 200))
+          .child(div().text_size(10).text_color(t.dim).child("TUNING THE WIRE..."))
+      : v_flex()
+          .w_full()
+          .p(18)
+          .gap(5)
+          .items_center()
+          .child(div().text_color(t.muted).loop("opacity", { from: 1, to: 0.35, period: 2400 }).child("NO SIGNAL"))
+          .child(div().text_size(10).text_color(t.dim).child(this.feeds.length ? "SYNC to try again, or + adds a feed" : "Add a feed with + above"));
+
+    const body = v_flex()
+      .id("ph-rss-page")
+      .flex_1()
+      .min_h(0)
+      .overflow_y_scrollbar()
+      .track_scroll(this.scroll)
+      .on_mouse_down("left", (_e, cx) => this.focus(cx))
+      .child(article ?? empty);
+
+    const footer = h_flex()
+      .flex_none()
+      .h(30)
+      .px(8)
+      .gap(6)
+      .items_center()
+      .border_t(1)
+      .border_color(t.border)
+      .child(this.arrow(t, "PREV", "←", (cx) => this.step(-1, cx), "Previous article (left arrow)"))
+      .child(div().flex_1())
+      .child(div().text_size(9.5).text_color(t.dim).child(list.length ? `${at + 1} / ${list.length}` : "0 / 0"))
+      .child(div().flex_1())
+      .child(this.arrow(t, "NEXT", "→", (cx) => this.step(1, cx), "Next article (right arrow)"));
 
     return v_flex()
       .id("ph-rss-panel")
@@ -443,26 +635,38 @@ export default class Wire extends View {
       .min_h(0)
       .bg(t.background)
       .text_color(t.foreground)
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        const k = e.key;
+        if (k === "left" || k === "j" || k === "p") this.step(-1, cx);
+        else if (k === "right" || k === "k" || k === "n") this.step(1, cx);
+        else if (k === "o") {
+          const it = this.shown()[this.at()];
+          if (it?.link) cx.open_url(it.link);
+        } else if (k === "r") this.toggleRead(cx);
+        else if (k === "escape") {
+          run("layout.hide", { id: "panel" });
+          cx.notify();
+        } else return;
+        cx.stop_propagation();
+      })
       .child(header)
-      .child(chips)
+      .when(Boolean(chips), (el) => el.child(chips))
       .when(Boolean(addRow), (el) => el.child(addRow))
-      .child(article ?? list)
+      .child(body)
+      .child(footer)
       .child(
         h_flex()
           .flex_none()
-          .h(20)
+          .h(17)
           .px(8)
           .gap(8)
           .items_center()
           .border_t(1)
-          .border_color(t.border)
-          .child(div().text_size(9).text_color(t.dim).child(`${shown.length} ITEMS · ${this.feeds.length} FEEDS`))
+          .border_color("#3a260833")
+          .child(div().text_size(8.5).text_color(t.dim).child(read ? "READ MODE · R NORMAL · ESC CLOSES" : "← → BROWSE · R READS · O OPENS"))
           .child(div().flex_1())
-          .child(div().text_size(9).text_color(t.dim).child("CLICK TO READ")),
+          .child(div().text_size(8.5).text_color(t.dim).child(`${this.feeds.length} FEEDS`)),
       );
   }
-}
-
-function clockOf(d) {
-  return d ? `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
 }
