@@ -110,7 +110,10 @@
                 "weight": 1
               },
               "content": {
-                "mod": "agents"
+                "mod": "phosphor",
+                "props": {
+                  "role": "agents"
+                }
               }
             },
             {
@@ -134,14 +137,36 @@
           "padding": 6,
           "children": [
             {
-              "id": "tabs",
-              "type": "block",
+              "id": "tabbar",
+              "type": "row",
               "size": {
                 "px": 34
               },
-              "content": {
-                "mod": "tabs"
-              }
+              "children": [
+                {
+                  "id": "tabs",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "tabs"
+                  }
+                },
+                {
+                  "id": "wire",
+                  "type": "block",
+                  "size": {
+                    "px": 62
+                  },
+                  "content": {
+                    "mod": "phosphor-rss",
+                    "props": {
+                      "role": "button"
+                    }
+                  }
+                }
+              ]
             },
             {
               "id": "work-body",
@@ -216,6 +241,16 @@
                             "mod": "changes",
                             "props": {
                               "bare": true
+                            }
+                          }
+                        },
+                        {
+                          "id": "rss",
+                          "type": "block",
+                          "content": {
+                            "mod": "phosphor-rss",
+                            "props": {
+                              "role": "panel"
                             }
                           }
                         }

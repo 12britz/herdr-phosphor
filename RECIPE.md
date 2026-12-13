@@ -9,10 +9,12 @@ An amber CRT cockpit for Herdr: a near-black tube washed in warm phosphor light,
 The window is a single column: a status bar on top, a sidebar and workspace in the middle, a key strip at the bottom. The CRT texture (`mods/phosphor/bg.png`) sits behind everything; the bars are slightly translucent so the glow and scanlines read through them.
 
 - **Top bar (30px)** — a blinking amber block and `PHOSPHOR / HERDR` (click it for the command palette), then the active space and tab, running and blocked agent counts, live **CPU** and **RAM sparklines** (16 cells ≈ 2 minutes of history, red past 85%), the date and a large clock.
-- **Sidebar (248px)** — the shipped **Spaces** list, the **Agents** list, and a one-line footer with `user@local`, the branch and a status LED.
-- **Tabs (34px)** — the shipped tab strip, with the active tab lit in accent amber.
+- **Sidebar (248px)** — the shipped **Spaces** list, an amber **Agents** monitor that sorts by urgency (`NEEDS YOU`, `WORKING`, `DONE`, `IDLE`), gives every state a small terminal animation and says how long it has been there, and a one-line footer with `user@local`, the branch and a status LED.
+- **Tabs (34px)** — the shipped tab strip, with the active tab lit in accent amber, Files and Changes at its right edge, and an **RSS** button after them.
 - **Panes** — square corners, a 1px `#4a3208` frame that turns bright amber on focus, and the shipped pane header (26px) on top.
 - **Bottom strip (26px)** — real bindings read from `keys.json` (`[CMD-P] PALETTE`, `[CMD-SHIFT-L] LAYOUT`, `[CMD-,] SETTINGS`), the branch and machine, terminal count and a pulsing `READY`.
+
+**Tech wire.** The **RSS** button opens a panel beside Files and Changes (same width, same per-space memory): feed chips across the top, newest headlines in the middle, and a reading page with the item's body from the feed. Click a headline to read it, `BACK` to return, `OPEN ↗` for the full site. Four tech feeds come on first run (Hacker News, Ars Technica, The Verge, Engadget); `+` adds any RSS or Atom URL and the `×` on a chip removes one. The list lives in the mod's `localStorage`, so it sticks.
 
 Clicking and dragging work like the default layout: draggable window bars, resizable sidebar, movable panes.
 
@@ -22,7 +24,7 @@ Copy the two pieces into your Herdr home, then pick **Phosphor** with `Cmd-Shift
 
 ```sh
 cp layouts/phosphor.json ~/.config/herdr-app/layouts/
-cp -R mods/phosphor ~/.config/herdr-app/mods/
+cp -R mods/phosphor mods/phosphor-rss ~/.config/herdr-app/mods/
 ```
 
 `HERDR_APP_HOME` replaces `~/.config/herdr-app` if you set it.
@@ -32,9 +34,12 @@ cp -R mods/phosphor ~/.config/herdr-app/mods/
 | Path | What it is |
 | --- | --- |
 | `layouts/phosphor.json` | the layout tree, the amber palette (`colors`), the background image, font and pane frame |
-| `mods/phosphor/main.js` | the three bar roles: `bar`, `foot`, `side` |
+| `mods/phosphor/main.js` | the four bar roles: `bar`, `foot`, `side`, `agents` |
 | `mods/phosphor/stats.sh` | one CPU/RAM sample for the sparklines |
 | `mods/phosphor/bg.png` | the CRT backdrop (1600×1000, `cover`) |
+| `mods/phosphor-rss/main.js` | the RSS button, the panel (feeds, headlines, reading page) |
+| `mods/phosphor-rss/feed.js` | RSS/Atom parsing, kept separate so it runs under Node |
+| `mods/phosphor-rss/mod.json` | opens from the palette as “Tech wire (RSS)” |
 | `tools/generate-art.py` | regenerates `bg.png` (Python + Pillow) |
 
 The palette is declared as theme color overrides in the layout, so the bars, the shipped mods and the terminals all follow it. Colors are amber on purpose: `#ffb000` foreground, `#ffd166` accent, `#c98a1a` muted, `#8a5c10` dim, `#9dff7a` done, `#ff5f3d` needs you, over `#080502` glass.
@@ -50,6 +55,10 @@ sh mods/phosphor/stats.sh    # e.g. "27 41"
 ```
 
 On macOS CPU comes from `iostat`'s live interval and RAM from `vm_stat` (active + wired + compressed). On Linux it falls back to `/proc/stat` and `MemTotal - MemAvailable`. Running `top` every few seconds cost most of a core and inflated its own reading, which is why the probe uses `iostat` instead. The mod samples every 8 seconds and keeps 16 values per gauge.
+
+## Tech wire (RSS)
+
+`mods/phosphor-rss` holds the tab-bar button and the panel body. The button selects and shows the `rss` child of the layout's `panel-body` stack, so it grows and shrinks with the same panel as Files and Changes and the tabs mod remembers it per space. It fetches the feed URLs directly (no proxy), parses RSS `<item>` and Atom `<entry>` blocks, and keeps the item body from `content:encoded`, `content` or `description`. The feed list lives in the mod's `localStorage` (`phosphor.rss.feeds`); nothing is written to your home folder. The palette entry **Tech wire (RSS)** opens the same view as its own tab.
 
 ## License
 

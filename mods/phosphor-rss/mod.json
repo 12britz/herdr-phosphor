@@ -1,0 +1,1 @@
+{ "place": "none", "title": "Phosphor Wire", "palette": [ { "title": "Tech wire (RSS)", "command": "mod.open", "args": { "name": "phosphor-rss" }, "words": "rss news feeds tech" } ] }
